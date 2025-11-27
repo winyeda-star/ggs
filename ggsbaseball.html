@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>棒球直播主控台</title>
+    <style>
+        :root {
+            --bg-color: #1a1a1a;
+            --accent-color: #ff5722; /* 類似你截圖的橘色 */
+            --text-color: #ffffff;
+            --panel-bg: rgba(0, 0, 0, 0.6);
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            overflow: hidden; /* 防止滾動 */
+            display: flex;
+        }
+
+        /* === 影片區域 === */
+        #camera-container {
+            position: relative;
+            flex: 1; /* 佔據剩餘空間 */
+            height: 100%;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover; /* 充滿螢幕 */
+            transition: transform 0.3s ease; /* 變焦動畫 */
+        }
+
+        /* === 比分疊加層 (左上角顯示給觀眾看的) === */
+        #scoreboard-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(0,0,0,0.8);
+            border-radius: 8px;
+            padding: 5px 10px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            border-left: 5px solid var(--accent-color);
+            z-index: 10;
+            pointer-events: none; /* 讓點擊穿透 */
+        }
+
+        .score-box {
+            text-align: center;
+        }
+        .score-box .team-name { font-size: 10px; color: #aaa; }
+        .score-box .score-val { font-size: 24px; font-weight: bold; color: #fff; }
+        .divider { color: var(--accent-color); font-weight: bold; }
+        
+        .bso-display {
+            display: flex;
+            flex-direction: column;
+            font-size: 10px;
+            gap: 2px;
+        }
+        .dot-row { display: flex; align-items: center; gap: 4px; }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #555; }
+        .dot.active-b { background: #2ecc71; } /* 壞球綠色 */
+        .dot.active-s { background: #f1c40f; } /* 好球黃色 */
+        .dot.active-o { background: #e74c3c; } /* 出局紅色 */
+
+        /* === 頂部相機控制 === */
+        .top-controls {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 10px;
+            z-index: 20;
+        }
+
+        .cam-btn {
+            background: rgba(255, 255, 255, 0.2);
+            border: 1px solid rgba(255,255,255,0.4);
+            color: white;
+            padding: 5px 15px;
+            border-radius: 20px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .cam-btn.active { background: var(--accent-color); border-color: var(--accent-color); }
+
+        /* === 右側控制面板 === */
+        #control-panel {
+            width: 280px; /* 固定寬度 */
+            height: 100%;
+            background: #222;
+            padding: 10px;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            overflow-y: auto;
+            border-left: 1px solid #444;
+        }
+
+        .control-group {
+            background: #333;
+            border-radius: 12px;
+            padding: 10px;
+        }
+
+        .control-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+        .control-row:last-child { margin-bottom: 0; }
+
+        .label { font-size: 14px; color: #ccc; }
+        .value { font-size: 18px; font-weight: bold; width: 30px; text-align: center; }
+
+        .btn-circle {
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            border: none;
+            background: #444;
+            color: white;
+            font-size: 18px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .btn-circle:active { background: #666; }
+        .btn-add { background: #444; border: 1px solid #666; }
+        .btn-minus { background: #222; border: 1px solid #444; }
+
+        /* 特殊顏色按鈕 */
+        .btn-b { color: #2ecc71; }
+        .btn-s { color: #f1c40f; }
+        .btn-o { color: #e74c3c; }
+
+        .big-btn {
+            width: 100%;
+            padding: 15px;
+            background: var(--accent-color);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: bold;
+            margin-top: auto;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="camera-container">
+        <video id="video-feed" autoplay playsinline muted></video>
+        
+        <div class="top-controls">
+            <button class="cam-btn" onclick="setZoom(1)">1x</button>
+            <button class="cam-btn" onclick="setZoom(2)">2x</button>
+            <button class="cam-btn" onclick="setZoom(3)">3x</button>
+            <button class="cam-btn" onclick="toggleCamera()">📷 翻轉</button>
+        </div>
+
+        <div id="scoreboard-overlay">
+            <div class="score-box">
+                <div class="team-name">客隊 (Away)</div>
+                <div class="score-val" id="disp-away">0</div>
+            </div>
+            <div class="divider">VS</div>
+            <div class="score-box">
+                <div class="team-name">主隊 (Home)</div>
+                <div class="score-val" id="disp-home">0</div>
+            </div>
+            <div style="width:1px; height:30px; background:#555; margin:0 5px;"></div>
+            <div class="bso-display">
+                <div class="dot-row"><span>B</span> <span id="dots-b"></span></div>
+                <div class="dot-row"><span>S</span> <span id="dots-s"></span></div>
+                <div class="dot-row"><span>O</span> <span id="dots-o"></span></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="control-panel">
+        
+        <div class="control-group">
+            <div class="control-row">
+                <span class="label">客隊 (Away)</span>
+                <button class="btn-circle btn-minus" onclick="updateScore('away', -1)">-</button>
+                <span class="value" id="ctrl-away">0</span>
+                <button class="btn-circle btn-add" onclick="updateScore('away', 1)">+</button>
+            </div>
+            <div class="control-row">
+                <span class="label">主隊 (Home)</span>
+                <button class="btn-circle btn-minus" onclick="updateScore('home', -1)">-</button>
+                <span class="value" id="ctrl-home">0</span>
+                <button class="btn-circle btn-add" onclick="updateScore('home', 1)">+</button>
+            </div>
+        </div>
+
+        <div class="control-group">
+            <div class="control-row">
+                <span class="label" style="color:#2ecc71">壞球 (Ball)</span>
+                <button class="btn-circle btn-minus" onclick="updateBSO('b', -1)">-</button>
+                <span class="value" id="ctrl-b">0</span>
+                <button class="btn-circle btn-add btn-b" onclick="updateBSO('b', 1)">+</button>
+            </div>
+            <div class="control-row">
+                <span class="label" style="color:#f1c40f">好球 (Strike)</span>
+                <button class="btn-circle btn-minus" onclick="updateBSO('s', -1)">-</button>
+                <span class="value" id="ctrl-s">0</span>
+                <button class="btn-circle btn-add btn-s" onclick="updateBSO('s', 1)">+</button>
+            </div>
+            <div class="control-row">
+                <span class="label" style="color:#e74c3c">出局 (Out)</span>
+                <button class="btn-circle btn-minus" onclick="updateBSO('o', -1)">-</button>
+                <span class="value" id="ctrl-o">0</span>
+                <button class="btn-circle btn-add btn-o" onclick="updateBSO('o', 1)">+</button>
+            </div>
+        </div>
+
+        <div class="control-group">
+             <div class="control-row">
+                <button class="cam-btn" style="width:100%" onclick="resetBSO()">重置 B/S/O</button>
+             </div>
+        </div>
+
+        <button class="big-btn">🔴 開始直播 (模擬)</button>
+    </div>
+
+    <script>
+        // === 狀態變數 ===
+        let state = {
+            scores: { home: 0, away: 0 },
+            bso: { b: 0, s: 0, o: 0 }
+        };
+
+        // === 相機設定 ===
+        let currentFacingMode = 'environment'; // 預設後鏡頭
+        let currentZoom = 1;
+        const videoElement = document.getElementById('video-feed');
+        let stream = null;
+
+        // 初始化相機
+        async function initCamera() {
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+            }
+            
+            const constraints = {
+                video: {
+                    facingMode: currentFacingMode,
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 }
+                },
+                audio: false
+            };
+
+            try {
+                stream = await navigator.mediaDevices.getUserMedia(constraints);
+                videoElement.srcObject = stream;
+            } catch (err) {
+                alert("無法存取相機，請確認瀏覽器權限。\n錯誤: " + err.message);
+            }
+        }
+
+        // 切換前後鏡頭
+        function toggleCamera() {
+            currentFacingMode = currentFacingMode === 'environment' ? 'user' : 'environment';
+            initCamera();
+        }
+
+        // 模擬變焦 (使用 CSS Scale 或 Hardware Zoom)
+        function setZoom(level) {
+            currentZoom = level;
+            // 嘗試使用硬體變焦 (若瀏覽器支援)
+            const [track] = stream.getVideoTracks();
+            const capabilities = track.getCapabilities();
+
+            if (capabilities.zoom) {
+                // 如果硬體支援變焦
+                track.applyConstraints({
+                    advanced: [{ zoom: level }]
+                }).catch(e => console.log('Hardware zoom failed, falling back to CSS'));
+            } else {
+                // 如果不支援，使用 CSS 放大 (Digital Zoom)
+                videoElement.style.transform = `scale(${level})`;
+            }
+            
+            // 更新按鈕樣式
+            document.querySelectorAll('.top-controls .cam-btn').forEach(btn => {
+                if(btn.innerText.includes(level + 'x')) btn.classList.add('active');
+                else btn.classList.remove('active');
+            });
+        }
+
+        // === 計分邏輯 ===
+        function updateScore(team, delta) {
+            state.scores[team] += delta;
+            if (state.scores[team] < 0) state.scores[team] = 0;
+            renderUI();
+        }
+
+        function updateBSO(type, delta) {
+            state.bso[type] += delta;
+            
+            // 限制範圍與自動進位邏輯 (簡易版)
+            if (type === 'b') {
+                if (state.bso.b > 3) { state.bso.b = 0; } // 4壞球歸零 (可擴充保送邏輯)
+                if (state.bso.b < 0) state.bso.b = 0;
+            }
+            if (type === 's') {
+                if (state.bso.s > 2) { state.bso.s = 0; state.bso.o++; } // 3好球 -> 出局
+                if (state.bso.s < 0) state.bso.s = 0;
+            }
+            if (type === 'o') {
+                if (state.bso.o > 2) { state.bso.o = 0; resetBSO(); } // 3出局 -> 換局
+                if (state.bso.o < 0) state.bso.o = 0;
+            }
+
+            renderUI();
+        }
+
+        function resetBSO() {
+            state.bso = { b: 0, s: 0, o: 0 };
+            renderUI();
+        }
+
+        // === 畫面更新 (Render) ===
+        function renderUI() {
+            // 更新數值文字
+            document.getElementById('ctrl-away').innerText = state.scores.away;
+            document.getElementById('ctrl-home').innerText = state.scores.home;
+            document.getElementById('disp-away').innerText = state.scores.away;
+            document.getElementById('disp-home').innerText = state.scores.home;
+
+            document.getElementById('ctrl-b').innerText = state.bso.b;
+            document.getElementById('ctrl-s').innerText = state.bso.s;
+            document.getElementById('ctrl-o').innerText = state.bso.o;
+
+            // 更新 BSO 燈號 (Overlay)
+            drawDots('dots-b', state.bso.b, 'active-b', 4); // 壞球最多顯示3燈 (第4顆重置)
+            drawDots('dots-s', state.bso.s, 'active-s', 3);
+            drawDots('dots-o', state.bso.o, 'active-o', 3);
+        }
+
+        function drawDots(elementId, count, activeClass, max) {
+            const container = document.getElementById(elementId);
+            container.innerHTML = '';
+            for (let i = 0; i < max -1 ; i++) { // 通常燈號只顯示最大值-1 (例: 3好球出局，只亮2燈)
+                const dot = document.createElement('div');
+                dot.className = 'dot';
+                if (i < count) dot.classList.add(activeClass);
+                container.appendChild(dot);
+            }
+        }
+
+        // 啟動
+        window.addEventListener('load', () => {
+            initCamera();
+            renderUI();
+        });
+
+    </script>
+</body>
+</html>
